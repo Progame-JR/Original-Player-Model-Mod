@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace OgPlayerModelMod
 {
-    [BepInPlugin("com.yourname.ogplayermodelmod", "OgPlayerModelMod", "6.9.1")]
+    [BepInPlugin("com.yourname.ogplayermodelmod", "OgPlayerModelMod", "6.9.2")]
     public class Plugin : BaseUnityPlugin
     {
         public static Plugin Instance;
@@ -98,9 +98,11 @@ namespace OgPlayerModelMod
             matDarkFur = bundle.LoadAsset<Material>("darkfur");
             matLightFur = bundle.LoadAsset<Material>("lightfur");
             matGorillaTex = bundle.LoadAsset<Material>("gorillatexture");
-            matInfected = LoadMaterial(bundle, "infected");
-            matIt = LoadMaterial(bundle, "It", "it", "IT");
-            matIce = LoadMaterial(bundle, "ice", "Ice", "ICE");
+            // Status materials are rebuilt on the game's own URP/Lit shader (same as the fur
+            // materials) instead of being used straight from the bundle - see CreateStatusMaterial.
+            matInfected = CreateStatusMaterial(LoadMaterial(bundle, "infected"));
+            matIt = CreateStatusMaterial(LoadMaterial(bundle, "It", "it", "IT"));
+            matIce = CreateStatusMaterial(LoadMaterial(bundle, "ice", "Ice", "ICE"));
 
 #if DEBUG
             Debug.Log($"[OgPlayerModelMod] Loaded bundle. prefab={ogPrefab != null} darkfur={matDarkFur != null} lightfur={matLightFur != null} gorillatexture={matGorillaTex != null} infected={matInfected != null} It={matIt != null} ice={matIce != null}");
@@ -145,6 +147,40 @@ namespace OgPlayerModelMod
                 if (m != null) return m;
             }
             return null;
+        }
+
+        // Rebuilds a bundle status material (It / infected / ice) on the game's own URP/Lit shader.
+        // Materials used directly from the bundle keep pointing at the bundle's embedded copy of
+        // URP/Lit, which only holds the shader variants the bundle was built with - in VR that made
+        // them render through one eye only (and It / infected also had GPU instancing off). The look
+        // (textures + tiling, colors, floats, keywords) is copied over and instancing is enabled,
+        // exactly like the fur materials from CreateOldMaterial, which draw fine in both eyes.
+        static Material CreateStatusMaterial(Material source)
+        {
+            if (source == null) return null;
+
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null)
+                shader = Shader.Find("Universal Render Pipeline/Simple Lit");
+            if (shader == null)
+                return source; // no game shader available - keep the bundle material as-is
+
+            Material mat = new Material(shader);
+            mat.name = source.name;
+            mat.CopyPropertiesFromMaterial(source);
+            mat.enableInstancing = true;
+
+            // Keep the bundle material's shader keywords (_EMISSION, ...) on the rebuilt material.
+            string[] keywords = source.shaderKeywords;
+            if (keywords != null)
+            {
+                for (int i = 0; i < keywords.Length; i++)
+                {
+                    if (!string.IsNullOrEmpty(keywords[i]))
+                        mat.EnableKeyword(keywords[i]);
+                }
+            }
+            return mat;
         }
 
         public static IEnumerator WatchRig(VRRig rig)
